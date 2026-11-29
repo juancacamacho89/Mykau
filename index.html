@@ -140,6 +140,10 @@ svg text{fill:var(--muted);font-size:11px}
 .rpk b{display:block;font-size:20px}
 .rpk span{color:var(--muted);font-size:12px}
 .rpchart{position:relative}
+.cqlist{max-height:55vh;overflow:auto;border:1px solid var(--line);border-radius:12px;margin-top:6px;background:var(--card);-webkit-overflow-scrolling:touch}
+.cqlist .cqrow{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);text-align:left;font-size:15px;cursor:pointer}
+.cqlist .cqrow:active{background:var(--soft)}
+.cqlist .cqrow b{min-width:64px;font-size:16px}
 .rptip{position:absolute;top:4px;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.15)}
 /* Chequeo reproductivo */
 .ckcat{display:inline-block;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:800;color:#fff;margin-right:4px;vertical-align:1px}
@@ -382,6 +386,7 @@ details.lac td{padding:6px 8px}
       </header>
       <div class="card">
         <input id="cq" type="search" placeholder="N° de vaca (ej. 3, 04B, M-03-6)" autocomplete="off" autocapitalize="characters">
+        <div id="cqList" class="cqlist hidden"></div>
         <div id="recent" class="list"></div>
       </div>
       <div id="cow"></div>
@@ -1520,11 +1525,39 @@ const openCow = id => { location.hash = "vaca/"+encodeURIComponent(id); window.s
 
 // ═══════════════════════ VACAS ═══════════════════════════════
 let currentCow = null, cowSeq = 0, cowTimer;
-$("cq").addEventListener("input", ()=>{
-  clearTimeout(cowTimer);
-  cowTimer = setTimeout(()=>{ const v = $("cq").value.trim().toUpperCase(); if (v) openCow(v); }, 500);
-});
-$("cq").addEventListener("keydown", e=>{ if (e.key==="Enter"){ clearTimeout(cowTimer); const v=$("cq").value.trim().toUpperCase(); if (v){ openCow(v); $("cq").blur(); } } });
+// buscador de Mis vacas: al tocarlo se despliega la lista de vacas activas; al escribir se filtra (Juan 28/11/2026).
+// Toca una vaca para abrirla, o escribe el número y Enter (también abre vacas que ya salieron).
+let cqCows = null, cqLoading = null;
+async function cqLoad(){
+  if (cqCows) return cqCows;
+  if (!navigator.onLine) return (cqCows = jget("cqCows", []));
+  cqLoading ||= psAll(()=>sb.from("cows").select("id,pen,status,farm_id").eq("active", true).order("id")).then(r=>{
+    cqCows = (r.data || []).sort((a, b)=>byNum(a.id, b.id)); try{ jset("cqCows", cqCows); }catch(e){} cqLoading = null; return cqCows; });
+  return cqLoading;
+}
+function cqRender(){
+  const box = $("cqList"); if (!box || box.classList.contains("hidden")) return;
+  const q = $("cq").value.trim().toUpperCase(), all = cqCows || jget("cqCows", []);
+  if (!all.length){ box.innerHTML = `<div class="sub" style="padding:10px 12px">${cqLoading ? "Cargando vacas…" : "Sin vacas activas"}</div>`; return; }
+  const fs = jget("mkFarms", []), many = new Set(all.map(c=>c.farm_id)).size > 1;
+  const fName = id => { const f = fs.find(x=>x.id===id); return f ? farmLabel(f) : ""; };
+  const hit = q ? all.filter(c=>c.id.startsWith(q) || c.id.replace(/^0+/, "").startsWith(q.replace(/^0+/, "")) || c.id.includes(q)) : all;
+  hit.sort((a, b)=>(b.id===q) - (a.id===q) || (b.id.startsWith(q)) - (a.id.startsWith(q)) || byNum(a.id, b.id));
+  const MAX = 150, show = hit.slice(0, MAX);
+  box.innerHTML = (show.map(c=>`<button type="button" class="cqrow" data-cqpick="${esc(c.id)}"><b>${esc(c.id)}</b>
+      <span class="sub" style="flex:1;min-width:0">${esc(c.pen || "")}${c.status ? " · " + esc(String(c.status).replace(/^\/|\/$/g, "")) : ""}${many ? " · " + esc(fName(c.farm_id)) : ""}</span></button>`).join("")
+    || `<div class="sub" style="padding:10px 12px">Ninguna vaca activa con "${esc(q)}". Dale Enter para buscarla igual (vendidas, muertas…).</div>`)
+    + (hit.length > MAX ? `<div class="sub" style="padding:8px 12px">${hit.length} vacas · escribe para filtrar</div>` : "");
+}
+const cqShow = on => { const b = $("cqList"); b.classList.toggle("hidden", !on); if (on){ cqRender(); cqLoad().then(cqRender); } };
+$("cq").addEventListener("focus", ()=>cqShow(true));
+$("cq").addEventListener("input", ()=>{ clearTimeout(cowTimer); cqShow(true); });
+$("cq").addEventListener("keydown", e=>{ if (e.key==="Enter"){ clearTimeout(cowTimer); const v=$("cq").value.trim().toUpperCase(); if (v){ cqShow(false); openCow(v); $("cq").blur(); } }
+  if (e.key==="Escape") cqShow(false); });
+$("cqList").addEventListener("pointerdown", e=>e.preventDefault());   // que el toque no cierre la lista antes de escoger
+$("cqList").addEventListener("click", e=>{ const b = e.target.closest("[data-cqpick]"); if (!b) return;
+  $("cq").value = b.dataset.cqpick; cqShow(false); $("cq").blur(); openCow(b.dataset.cqpick); });
+document.addEventListener("pointerdown", e=>{ if (!e.target.closest("#cq, #cqList")) $("cqList")?.classList.add("hidden"); });
 
 function renderRecent(){
   const r = JSON.parse(store.get("recientes") || "[]");
@@ -9591,8 +9624,18 @@ async function initFin(){
     "{lbl:'Nos cuesta un litro', val:pesos(c.costL)+' /L', d:deltaHtml(c.costL,P('costL'),false), note:'Costo de producción ÷ litros vendidos', path:[]},\n    "
     + "{lbl:'Nos queda por litro', val:pesos(c.price-c.costL)+' /L', d:deltaHtml(c.price-c.costL, p ? p.price-p.costL : null, true), note:'Precio − costo · solo leche, sin otros ingresos', path:[]},\n    "
     + anchor);
-  box.innerHTML = finTabs() + `<iframe id="finFrame" title="Dashboard financiero" style="width:100%;border:0;border-radius:14px;background:#fff;height:calc(100vh - 160px);height:calc(100dvh - 160px)"></iframe>`;
-  $("finFrame").srcdoc = html;
+  box.innerHTML = finTabs() + `<iframe id="finFrame" title="Dashboard financiero" scrolling="no" style="width:100%;border:0;border-radius:14px;background:#fff;height:calc(100vh - 160px);height:calc(100dvh - 160px);display:block"></iframe>`;
+  // el marco crece hasta el alto del tablero: se baja con toda la página (antes el marco tenía alto fijo y en el celular
+  // la barra de filtros pegada + la cabecera dejaban un pedazo pequeño para las gráficas · Juan 28/11/2026)
+  const fr = $("finFrame");
+  fr.addEventListener("load", ()=>{
+    try{
+      const d = fr.contentDocument, fit = () => { const h = Math.max(d.documentElement.scrollHeight, d.body?.scrollHeight || 0); if (h > 0) fr.style.height = h + "px"; };
+      fit(); [300, 1000, 2500].forEach(t=>setTimeout(fit, t));
+      if (window.ResizeObserver && d.body) new ResizeObserver(fit).observe(d.body);
+    }catch(e){ /* si no se puede leer el tablero, queda el alto fijo de antes */ }
+  });
+  fr.srcdoc = html;
 }
 
 // ═══════════ LITROS LIBRES DE CONCENTRADO (Finanzas, solo Admin Principal) ═══════════
