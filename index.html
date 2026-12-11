@@ -924,6 +924,9 @@ function storeFree(){
       if (d && !d.dirty && (d.updated || d.created || 0) < old) localStorage.removeItem(k); }catch(e){} });
   }catch(e){}
 }
+// 11/12/2026 (Juan: "me aparece La Esperanza en Mykau"): Mykau Clientes está en la misma dirección y guardaba aquí su lista
+// de fincas (mkFarms). Si la lista trae fincas de clientes (101 en adelante) se borra y Mykau la vuelve a pedir.
+try{ if (!window.MKC && JSON.parse(localStorage.getItem("mkFarms") || "[]").some(f=>+f.id >= 100)) localStorage.removeItem("mkFarms"); }catch(e){}
 const store = { get:k=>{ try{ return localStorage.getItem(k); }catch(e){ return null; } },
                 set:(k,v)=>{ try{ localStorage.setItem(k,v); return true; }catch(e){}
                              storeFree(); try{ localStorage.setItem(k,v); return true; }catch(e){ return false; } } };
