@@ -166,6 +166,7 @@ svg text{fill:var(--muted);font-size:11px}
 .ckdisp{font-size:40px;font-weight:800;text-align:center;letter-spacing:2px;padding:6px;border-bottom:2px solid var(--line);min-height:62px}
 .cksug{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:10px 0;min-height:42px}
 .idrow{display:flex;gap:6px;align-items:stretch}.idrow input{flex:1;min-width:0}
+.kbwide{grid-template-columns:1fr auto!important}.kbwide>:first-child{grid-column:1/-1}
 .kbabc{flex:0 0 auto;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:0 12px;font-weight:800;font-size:14px;cursor:pointer}
 .cksug button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;padding:8px 12px;font-size:16px;cursor:pointer}
 .ckpad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
@@ -477,6 +478,7 @@ details.lac td{padding:6px 8px}
       </div>
       <div id="usReg" class="hidden"></div>
       <div id="usSug" class="hidden"></div>
+      <div id="usDash" class="hidden"></div>
       <div class="card usHistOnly">
         <b>Terneras a vigilar</b>
         <div class="sub">Score ≥ 2 en la última sesión</div>
@@ -813,6 +815,8 @@ function kbSync(){
     if (b.textContent !== tx) b.textContent = tx;
     if (b.style.display !== ds) b.style.display = ds;
     const im = abc ? "text" : KB_IDS[id]; if (el.inputMode !== im) el.inputMode = im;
+    // con el botón ABC el número del animal va en toda la fila y el peso abajo (Pesaje de terneras · Juan 16/12/2026)
+    const g = el.closest("[data-kbgrid]"); if (g && g.classList.contains("kbwide") !== kbLetters()) g.classList.toggle("kbwide", kbLetters());
   }
 }
 if (window.MKC){ MKC.kbSync = kbSync;
@@ -1248,7 +1252,7 @@ function setTab(tab){
   if (tab==="inicio") renderHome();
   $("tabVacas").classList.toggle("hidden", tab!=="vacas");
   $("tabTerneras").classList.toggle("hidden", tab!=="terneras");
-  if (tab==="terneras") usSetTab(usTab);
+  if (tab==="terneras") usSetTab(usTab); else if ($("usDash")?.dataset.on) usDashClose();   // no dejar el dashboard abierto
   $("tabTraslados").classList.toggle("hidden", tab!=="traslados");
   $("tabLeche").classList.toggle("hidden", tab!=="leche");
   if (tab==="leche") initMilk();
@@ -1784,10 +1788,34 @@ async function wxLatest(farm){
   if (o.error) return wx;
   if (!o.data?.length){ if (!farm) jset("climaLast", null); return null; }
   const f = o.data[0].farm_id;
-  const d = await sb.from("weather_daily").select("farm_id,day,rain_mm,temp_min,temp_max").eq("farm_id", f).gte("day", wxLocalDay(Date.now() - 6*864e5));
-  wx = { obs:o.data[0], days:d.data || [] };
+  const [d, rr] = await Promise.all([
+    sb.from("weather_daily").select("farm_id,day,rain_mm,temp_min,temp_max").eq("farm_id", f).gte("day", wxLocalDay(Date.now() - 6*864e5)),
+    sb.rpc("weather_rain_outlook", { p_farm:f })]);
+  wx = { obs:o.data[0], days:d.data || [], rain:rr.data?.ok ? rr.data : null };
   jset("climaLast", wx);
   return wx;
+}
+// indicador de lluvia (función weather_rain_outlook en la base): 0–100 → Baja / Posible / Probable / Muy probable
+const WX_RAIN_COL = { "Baja":"var(--s0)", "Posible":"var(--s2)", "Probable":"var(--s3)", "Muy probable":"var(--s5)" };
+function wxRainLine(r){
+  if (!r) return "";
+  if (r.raining) return `<div style="margin-top:12px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb, var(--s4) 12%, transparent)">
+    🌧️ <b>Lloviendo ahora</b> <span class="sub">· ${wxNum(r.rain_rate)} mm/h</span></div>`;
+  const c = WX_RAIN_COL[r.level] || "var(--muted)";
+  return `<div style="margin-top:12px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb, ${c} 12%, transparent);display:flex;justify-content:space-between;align-items:center;gap:8px">
+    <span>☔ Lluvia próximas horas: <b style="color:${c}">${esc(r.level)}</b></span><span class="sub">${r.score}/100</span></div>`;
+}
+function wxRainHtml(r){
+  if (!r) return "";
+  const c = r.raining ? "var(--s4)" : WX_RAIN_COL[r.level] || "var(--muted)";
+  return `<div class="card" style="margin:14px 0 0;border-left:4px solid ${c}">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><b>☔ Pronóstico de lluvia (próximas 1–3 h)</b><span class="sub">${r.score}/100</span></div>
+    <div style="font-size:22px;font-weight:700;color:${c};margin-top:6px">${r.raining ? "Lloviendo ahora" : esc(r.level)}</div>
+    <div style="height:8px;border-radius:4px;background:var(--line);margin-top:8px;overflow:hidden"><div style="height:100%;width:${r.score}%;background:${c}"></div></div>
+    ${(r.factors || []).map(x=>`<div style="display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:14px">
+      <div style="min-width:0"><b>${esc(x.label)}</b><div class="sub" style="font-size:12px">${esc(x.value)}</div></div>
+      <b style="flex:none;color:${x.pts>0 ? c : "var(--muted)"}">${x.pts>0 ? "+" : ""}${x.pts}</b></div>`).join("")}
+    <div class="sub" style="margin-top:10px;font-size:12px">Compara la presión, la humedad, la temperatura y el sol con lo normal a esta misma hora en los últimos 7 días${r.base_days < 7 ? ` (por ahora ${r.base_days} ${r.base_days==1 ? "día" : "días"} de historia: se vuelve más preciso con el tiempo)` : ""}. Es una guía, no un pronóstico oficial.</div></div>`;
 }
 function wxNowHtml(wx, link){
   const o = wx.obs, t = wx.days.find(x=>x.day===today()) || {}, rain7 = wx.days.reduce((s, x)=>s + (+x.rain_mm || 0), 0);
@@ -1805,6 +1833,7 @@ function wxNowHtml(wx, link){
       <div>💨 <b>${wxNum(o.wind_kmh, 0)} km/h${+o.wind_kmh>0 ? " " + wxDir(o.wind_dir) : ""}</b><span>ráfaga ${wxNum(o.gust_kmh, 0)} km/h</span></div>
       <div>🐄 <b style="color:${thCol}">ITH ${wxNum(o.thi)}</b><span>${thTxt}</span></div>
     </div>
+    ${link ? wxRainLine(wx.rain) : ""}
     ${o.batt_ok===false ? `<div class="sub" style="color:var(--s4);margin-top:8px">🔋 Cambiar las pilas de la estación</div>` : ""}
     ${link ? `<div class="sub" style="text-align:right;margin-top:8px;color:var(--accent)">Ver historial y gráficas ›</div>` : ""}</div>`;
 }
@@ -1873,7 +1902,7 @@ async function wxRender(){
   body.innerHTML = farmSel + `<div id="wxNow"></div><div class="card" style="margin-top:14px">
     <div class="wxseg">${WX_PERS.map(([k, l])=>`<button data-wxper="${k}" class="${k===per ? "on" : ""}">${l}</button>`).join("")}</div>
     <div id="wxPer"><div class="empty">Cargando…</div></div></div>`;
-  wxLatest(farm).then(wx=>{ if ($("wxNow")) $("wxNow").innerHTML = wx ? wxNowHtml(wx) : ""; });
+  wxLatest(farm).then(wx=>{ if ($("wxNow")) $("wxNow").innerHTML = wx ? wxNowHtml(wx) + wxRainHtml(wx.rain) : ""; });
   const now = Date.now(), tok = wxS.tok = Math.random();
   let res;
   if (per==="24h"){
@@ -2295,7 +2324,10 @@ function renderCow(d){
   const curSv = cur?.services[cur.services.length-1];
   const curPr = cur?.fertile || curSv;
   // un servicio hecho en la app todavía no cambia el estado de Interherd: se muestra como Servida
-  const status = curSv?.source==="app" ? String(c.status||"").replace(/(^|\/)(Nc|Palp-|Vacía|Ca)(?=\/|$)/, "$1Ser") : c.status;
+  // …salvo que después de ese servicio haya un diagnóstico (ECO/DP negativa, ME o aborto): ahí manda el estado de la ficha (Vacía) (Juan 17/12/2026)
+  const dxAfterSv = curSv && events.some(e=>/^(ultrasound|preg_check|embryo_loss|abortion)$/.test(e.event_type)
+    && (e.event_date > curSv.event_date || (e.event_date===curSv.event_date && e.id > curSv.id)));
+  const status = curSv?.source==="app" && !dxAfterSv ? String(c.status||"").replace(/(^|\/)(Nc|Palp-|Vacía|Ca)(?=\/|$)/, "$1Ser") : c.status;
   // leche proyectada de la lactancia actual (igual que en Chequeo): 305 d y total hasta el secado esperado (si está preñada)
   const dryDate = /(^|\/)PR(\/|$)/.test(c.status||"") && curPr && lastCalv ? addDays(curPr.event_date, cGest(c.farm_id) - cDry(c.farm_id)) : null;
   const p305 = del!=null ? ck305({ milk:milk.map(m=>[m.test_date, +m.total_kg]) }, lastCalv, today(), dryDate ? days(lastCalv, dryDate) : null) : null;
@@ -5246,7 +5278,7 @@ function renderWeigh(focus){
   const lotNames = [...new Set(rows.map(grp))].sort();
   $("tnBody").innerHTML = `
     <div class="card hsform">
-      <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end">
+      <div data-kbgrid style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end">
         <div><label style="margin-top:0">N° animal</label><input id="tnId" inputmode="decimal" autocapitalize="characters" autocomplete="off" style="font-size:24px;font-weight:800"></div>
         <div><label style="margin-top:0">Peso (kg)</label><input id="tnKg" inputmode="decimal" autocomplete="off" style="font-size:24px;font-weight:800"></div>
         <button class="btn" id="tnAdd" style="width:auto;font-size:22px;padding:12px 16px">＋</button>
@@ -14105,16 +14137,143 @@ function usNew(keep){
 }
 function usSetTab(t){
   if (!isMain()) t = "hist";
+  if (t==="dash" && !usDashCan()) t = "hist";
   usTab = t;
-  $("usTabs").innerHTML = isMain() ? seg("usT", [["hist","Historial"], ...(canDo("terneras_registrar") ? [["reg","Registrar"]] : []), ["sug","Tratamientos"]], usTab) : "";
+  $("usTabs").innerHTML = isMain() ? seg("usT", [["hist","Historial"], ...(canDo("terneras_registrar") ? [["reg","Registrar"]] : []), ["sug","Tratamientos"],
+    ...(usDashCan() ? [["dash","📊 Dashboard"]] : [])], usTab) : "";
   document.querySelectorAll(".usHistOnly").forEach(el=>el.classList.toggle("hidden", usTab!=="hist"));
   $("usReg").classList.toggle("hidden", usTab!=="reg");
   $("usSug").classList.toggle("hidden", usTab!=="sug");
+  $("usDash").classList.toggle("hidden", usTab!=="dash");
+  $("finca").closest(".card").classList.toggle("hidden", usTab==="dash");   // el dashboard trae su propio filtro de finca
+  if (usTab==="dash") usDashShow(); else if ($("usDash").dataset.on) usDashClose();
   if (usTab==="reg"){ if (!usCur) usNew(); renderUs(); usLoadToday(); }
   // siempre recarga: las ecografías registradas después de abrir la pestaña deben aparecer (abre en la sesión más reciente)
   if (usTab==="sug"){ sgDate = null; renderSug(true); }
   if (usTab==="hist") renderHistTx();
 }
+// ═══════════════════════ NEUMONÍA · DASHBOARD (privado: solo Admin Principal) ═══════════════
+// El dashboard unificado de neumonías (historial_ternera.html del PC) dentro de Mykau, con datos EN VIVO.
+// El diseño y el Impacto económico los sube SUBIR_DASHBOARD_NEUMONIAS.bat a calf_dash_snapshot (solo Admin Principal
+// la puede leer); las ecografías y tratamientos se leen aquí y se arman igual que neumonias/generar_dashboard.py.
+// Va a pantalla completa con su propio desplazamiento, como Finanzas (en el iPhone el marco largo se tragaba el dedo).
+const usDashCan = () => myProfile==="Admin Principal";
+let usDashHtml = "";
+function usDashClose(){
+  const b = $("usDash"); if (!b) return;
+  b.innerHTML = ""; delete b.dataset.on; finFull(false); usDashHtml = "";
+  if (usTab==="dash") usTab = "hist";
+}
+// misma lógica que generar_dashboard.py (secciones 1–7), sobre las mismas filas que arma actualizar_master.py
+function usDashData(exams, treats){
+  const cmp = (a, b)=>a < b ? -1 : a > b ? 1 : 0;
+  // redondeo como Python (empate exacto → al par: 56,25 → 56,2), para que dé igual que el dashboard del PC
+  const pyRound = (x, k) => { const n = x * k, f = Math.floor(n), d = n - f; return (d===0.5 ? (f % 2 ? f + 1 : f) : Math.round(n)) / k; };
+  const r1 = x => pyRound(x, 10), r2 = x => pyRound(x, 100);
+  const clean = (v, dflt = null) => { if (v==null) return dflt; const s = String(v).trim(); return ["", "None", "nan", "NaN"].includes(s) ? dflt : s; };
+  const sc = v => { v = clean(v); if (v==null) return null; const n = parseFloat(v); return isNaN(n) ? null : n; };
+  const pyNum = v => v==null || v==="" ? "" : (Number.isInteger(+v) ? (+v).toFixed(1) : String(+v));   // el CSV del PC escribe 4 como "4.0"
+  const drugByExam = {};
+  treats.forEach(t=>{ if (t.exam_id) drugByExam[t.exam_id] = t.drugs?.name || t.drug_raw || ""; });
+  const rows = exams.map(e=>({ finca: e.farms?.name || "", calf_id: e.animals?.calf_id ?? "", fecha: e.exam_date || "",
+    score: pyNum(e.score), score_adj: e.score_adj ?? "", age: e.age_days ?? "", lobes: e.lobes_raw || "",
+    farmaco: drugByExam[e.id] || "", comment: e.comment || "", grupo: e.grupo || "" }));
+  rows.sort((a, b)=>cmp(a.fecha, b.fecha) || cmp(String(a.finca), String(b.finca)) || cmp(String(a.calf_id), String(b.calf_id)));
+
+  const data = {}, byDate = {}, visits = {};
+  for (const r of rows){
+    const finca = clean(r.finca), cid = clean(r.calf_id), fecha = clean(r.fecha);
+    if (!finca || !cid || !fecha) continue;
+    const a = clean(r.age);
+    const rec = { d:fecha, s:clean(r.score, "0"), sa:Math.trunc(parseFloat(clean(r.score_adj) || clean(r.score, "0"))),
+      age: a && /^\d+$/.test(a.replace(".", "")) ? Math.trunc(parseFloat(a)) : null,
+      l:clean(r.lobes), dr:clean(r.farmaco), c:clean(r.comment), g:clean(r.grupo), fi:finca, ci:cid };
+    ((data[finca] ||= {})[cid] ||= []).push(rec);
+    (byDate[fecha] ||= []).push(rec);
+    (visits[cid] ||= []).push({ fecha, score:sc(r.score), farmaco:clean(r.farmaco), finca });
+  }
+  Object.values(data).forEach(f=>Object.values(f).forEach(v=>v.sort((a, b)=>cmp(a.d, b.d))));
+  Object.values(visits).forEach(v=>v.sort((a, b)=>cmp(a.fecha, b.fecha)));
+  const fincas = Object.keys(data).sort(cmp), dates = Object.keys(byDate).sort(cmp);
+  const total = Object.values(data).reduce((s, f)=>s + Object.values(f).reduce((t, v)=>t + v.length, 0), 0);
+
+  const session_stats = dates.map(fecha=>{
+    const recs = byDate[fecha], t = recs.length, dist = {}; let treated = 0, lesion = 0;
+    recs.forEach(rec=>{ const s = sc(rec.s), k = s!=null ? String(Math.trunc(s)) : "?"; dist[k] = (dist[k] || 0) + 1;
+      if (rec.dr) treated++; if (s!=null && s >= 2) lesion++; });
+    return { date:fecha, total:t, treated, lesion, pct_lesion: t ? r1(100 * lesion / t) : 0, pct_treated: t ? r1(100 * treated / t) : 0, dist };
+  });
+  const monthly = {};
+  rows.forEach(r=>{ const fecha = clean(r.fecha); if (!fecha) return;
+    const m = monthly[fecha.slice(0, 7)] ||= { total:0, lesion:0, treated:0, score_sum:0, n_score:0 }, s = sc(r.score);
+    m.total++; if (s!=null && s >= 2) m.lesion++; if (clean(r.farmaco)) m.treated++; if (s!=null){ m.score_sum += s; m.n_score++; } });
+  const monthly_stats = Object.keys(monthly).sort(cmp).map(k=>{ const d = monthly[k];
+    return { month:k, total:d.total, lesion:d.lesion, treated:d.treated, pct_lesion: d.total ? r1(100 * d.lesion / d.total) : 0,
+             avg_score: d.n_score ? r2(d.score_sum / d.n_score) : 0 }; });
+
+  const outcomes = {};
+  Object.values(visits).forEach(vs=>vs.forEach((v, i)=>{
+    if (!v.farmaco || i + 1 >= vs.length) return;
+    const sb_ = v.score, sa = vs[i + 1].score; if (sb_==null || sa==null) return;
+    v.farmaco.split("+").map(x=>x.trim()).filter(Boolean).forEach(drug=>(outcomes[drug] ||= []).push({ after:sa, delta:sb_ - sa }));
+  }));
+  const drug_efficacy = {};
+  Object.keys(outcomes).sort(cmp).forEach(drug=>{ const o = outcomes[drug], n = o.length;
+    const cured = o.filter(x=>x.after < 2).length, improved = o.filter(x=>x.delta > 0).length, worsened = o.filter(x=>x.delta < 0).length;
+    drug_efficacy[drug] = { n, cured, improved, worsened, stable: n - improved - worsened,
+      cured_pct: n ? r1(100 * cured / n) : 0, improved_pct: n ? r1(100 * improved / n) : 0, worsened_pct: n ? r1(100 * worsened / n) : 0,
+      avg_delta: n ? r2(o.reduce((s, x)=>s + x.delta, 0) / n) : 0 }; });
+
+  const fd = {};
+  Object.entries(visits).forEach(([cid, vs])=>{ const f = vs[0]?.finca; if (!f) return;
+    const x = fd[f] ||= { animals:new Set(), sick:new Set(), treated:new Set() }; x.animals.add(cid);
+    vs.forEach(v=>{ if (v.score!=null && v.score >= 2) x.sick.add(cid); if (v.farmaco) x.treated.add(cid); }); });
+  const finca_stats = {};
+  Object.entries(fd).forEach(([f, x])=>{ const n = x.animals.size, sick = x.sick.size;
+    finca_stats[f] = { animals:n, ever_sick:sick, ever_treated:x.treated.size, prevalence_pct: n ? r1(100 * sick / n) : 0, healthy_pct: n ? r1(100 * (n - sick) / n) : 0 }; });
+
+  const all = Object.values(visits), nA = all.length, sickV = vs=>vs.some(v=>v.score!=null && v.score >= 2);
+  const everSick = all.filter(sickV).length, lastOk = vs=>{ const s = vs[vs.length - 1]?.score; return s!=null && s < 2; };
+  const lastHealthy = all.filter(lastOk).length, cured = all.filter(vs=>sickV(vs) && lastOk(vs)).length;
+  const kpis = { total_animals:nA, total_ecos:total, ever_sick:everSick, always_healthy:nA - everSick,
+    prevalence_pct: nA ? r1(100 * everSick / nA) : 0, healthy_pct: nA ? r1(100 * (nA - everSick) / nA) : 0,
+    cured, cured_pct: everSick ? r1(100 * cured / everSick) : 0, last_healthy_pct: nA ? r1(100 * lastHealthy / nA) : 0 };
+  const now = new Date(), p2 = n=>String(n).padStart(2, "0");
+  return { data, by_date:byDate, fincas, fechas: dates.slice().reverse().slice(0, 120), session_stats, monthly_stats, drug_efficacy,
+           finca_stats, kpis, total, generated: `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())} ${p2(now.getHours())}:${p2(now.getMinutes())}` };
+}
+async function usDashShow(){
+  const box = $("usDash");
+  if (!usDashCan()){ box.innerHTML = ""; return; }
+  if (!navigator.onLine){ box.innerHTML = `<div class="card"><div class="empty">El dashboard necesita señal.</div></div>`; return; }
+  box.dataset.on = "1"; finFull(false);
+  box.innerHTML = `<div class="card"><div class="empty">Cargando todas las ecografías…</div></div>`;
+  const [snap, ex, tr] = await Promise.all([
+    sb.from("calf_dash_snapshot").select("template,impact,generated_at").eq("id", 1).maybeSingle(),
+    psAll(()=>sb.from("ultrasound_exams").select("id,exam_date,score,score_adj,age_days,lobes_raw,grupo,comment,animals(calf_id),farms(name)").order("id")),
+    psAll(()=>sb.from("treatments").select("exam_id,drug_raw,drugs(name)").order("id"))]);
+  if (usTab!=="dash" || !box.dataset.on) return;   // se cambió de pestaña mientras cargaba
+  const e = snap.error || ex.error || tr.error;
+  if (e || !snap.data){ box.innerHTML = `<div class="card"><div class="empty">${e ? (/does not exist|schema cache/i.test(e.message) ? "Falta correr SQL/dashboard_neumonias.sql en Supabase." : esc(e.message))
+    : "Aún no está el diseño del dashboard: corre EJECUTABLES\\SUBIR_DASHBOARD_NEUMONIAS.bat."}</div></div>`; return; }
+  const d = usDashData(ex.data || [], tr.data || []); d.impact = snap.data.impact || null;
+  const json = JSON.stringify(d).replace(/<\/script/gi, "<\\/script");
+  // el botón ES/EN del PC recarga con ?lang=en: dentro del marco eso lo deja en blanco → aquí guarda el idioma y la app vuelve a dibujarlo
+  usDashHtml = snap.data.template.replace("/*__DATA__*/null", ()=>json).replace(/<\/body>(?![\s\S]*<\/body>)/,
+    `<script>setLang = function(l){ try{ localStorage.setItem('calfscan_lang', l); }catch(e){} parent.postMessage('mykau-usdash-lang', '*'); };<\/script></body>`);
+  const html = usDashHtml;
+  box.innerHTML = `<div style="position:fixed;inset:0;z-index:1650;display:flex;flex-direction:column;background:var(--bg)">
+      <div style="display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 6px) 10px 6px;border-bottom:1px solid var(--line);background:var(--card)">
+        <button class="back" data-home aria-label="Inicio" style="flex:none">‹</button>
+        <b style="flex:1">📊 Dashboard neumonías</b>
+        <button class="chip" data-usdashback>🫁 Historial</button></div>
+      <iframe id="usDashFrame" title="Dashboard de neumonías" style="flex:1;width:100%;border:0;background:#fff;display:block"></iframe></div>`;
+  finFull(true);
+  $("usDashFrame").srcdoc = html;
+}
+$("usDash").addEventListener("click", e=>{ if (e.target.closest("[data-usdashback]")) usSetTab("hist"); });
+window.addEventListener("message", e=>{ const fr = $("usDashFrame");
+  if (e.data==="mykau-usdash-lang" && fr && e.source===fr.contentWindow && usDashHtml) fr.srcdoc = usDashHtml; });
 function renderUs(){
   const c = usCur, farm = $("finca").selectedOptions[0]?.textContent || "";
   $("usReg").innerHTML = `<div class="card sheet hsform" style="max-height:none">
