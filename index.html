@@ -7452,7 +7452,7 @@ function lsView(all){
 // Mykau lleva quién está en el programa (lacto_program), lo que decide Juan (lacto_decisions) y cada aplicación
 // cada 14 días (lacto_applications: descuenta Lactotropina del inventario). El motor sugiere quién entra, quién sale
 // por secado y qué vacas hay que revisar (< 18 L, vacías bajando leche, abortos); Juan decide con Sigue / Sale.
-const LC = { del:120, l1:23, lm:25, dryDays:45, dryAuto:30, minL:18, drop:20, dropVacia:15, abortDays:60, every:14, quiet:14, noEntraDays:30 };
+const LC = { del:120, l1:23, lm:25, dryDays:45, dryAuto:30, minL:18, drop:20, dropVacia:15, abortDays:60, every:14, noEntraDays:30 };
 let lcState = { farm:null, tab:"rev" }, lcData = null, lcPend = {};   // lcPend: decisiones marcadas sin guardar { vaca: "sigue" | "sale" | … }
 const lcBtnSty = (on, color) => on ? `background:var(${color && color!=="ghost" ? color : "--accent"});color:#fff;border-color:transparent` : "";
 // barra de abajo: cuántas decisiones marcadas y Guardar
@@ -7477,7 +7477,9 @@ async function lcLoad(){
   const sel = lcState.farm;
   if (!navigator.onLine){ $("lcBody").innerHTML = `<div class="card"><div class="empty">Lactotropina necesita señal.</div></div>`; lcData = null; return; }
   $("lcBody").innerHTML = `<div class="card"><div class="empty">Revisando vacas, leche y eventos…</div></div>`;
-  await sb.rpc("lacto_auto_out").then(()=>{}, ()=>{});   // salen solas las cargadas a 30 días o menos del secado
+  // salen solas las cargadas a 30 días o menos del secado: solo en la semana antes de la aplicación y antes de la revisión.
+  // Una vez revisada, la lista queda fija hasta aplicar (Juan 22/12/2026)
+  await sb.rpc("lacto_auto_out").then(()=>{}, ()=>{});
   const farms = sel===0 ? lcAllFarms().map(f=>f.id) : [sel];
   const parts = await Promise.all(farms.map(lcLoadFarm));
   const bad = parts.find(x=>x.err); if (bad){ $("lcBody").innerHTML = bad.err; lcData = null; return; }
@@ -7535,7 +7537,6 @@ function lcThisCycle(r, kinds){
 }
 function lcEngine(){
   const D = today(), L = { gone:[], noLac:[], dry:[], pAbort:[], pLacto:[], fresh:[], low:[], vacia:[], lacto:[], abort:[], enter:[] };
-  const quiet = (r, kinds, d) => r.dec && kinds.includes(r.dec.decision) && r.dec.decided_on >= addDays(D, -d);
   lcData.gone.forEach(r=>L.gone.push(r));
   lcData.rows.forEach(r=>{
     const nxApp = lcNextApp(r.farm ?? r.prog?.farm_id);
@@ -7543,8 +7544,8 @@ function lcEngine(){
     r.toDryApp = r.dry ? days(nxApp, r.dry) : null;               // días al secado contados al día de la aplicación (no al día que se revisa)
     if (r.inProg){
       if (!r.lac) return L.noLac.push(r);
-      if (r.toDryApp!=null && r.toDryApp <= LC.dryAuto) return;   // ya salió sola (lacto_auto_out)
-      if (quiet(r, ["sigue"], LC.quiet)) return;
+      if (r.toDryApp!=null && r.toDryApp <= LC.dryAuto) return;   // sale sola en la semana antes de la aplicación (lacto_auto_out)
+      if (lcThisCycle(r, ["sigue", "entra"])) return;   // ya se decidió para esta aplicación (antes vencía a los 14 días y volvía a salir después de revisada)
       if (r.toDryApp!=null && r.toDryApp <= LC.dryDays) return L.dry.push(r);
       if (r.ab || r.abortLac) return L.pAbort.push(r);   // en el programa con aborto: se revisa
       if (r.lactoInd) return L.pLacto.push(r);           // en el programa por lactoinducción: se revisa
@@ -7617,7 +7618,7 @@ function lcRender(){
     const entraNo = r => b("entra", r.id, "Entra", "--s0") + b("no_entra", r.id, "No entra", "ghost");
     const total = Object.values(L).reduce((a, x)=>a + x.length, 0);
     h += total ? "" : `<div class="card"><div class="empty">Nada para revisar hoy 👍</div></div>`;
-    const auto = d.decs.filter(x=>x.decided_on===today() && /^Automático/.test(x.reason || ""));
+    const auto = d.decs.filter(x=>x.decided_on===today() && /^Automático/.test(x.reason || "") && !d.rows.some(r=>r.id===x.cow_id && r.inProg));
     h += auto.length ? `<div class="card"><b>✅ Salieron solas hoy (${auto.length})</b><div class="sub">Cargadas a ${LC.dryAuto} días o menos del secado: ${auto.map(x=>esc(x.cow_id)).join(", ")}</div></div>` : "";
     h += box("dry", `⏏️ Secado en ${LC.dryAuto + 1} a ${LC.dryDays} días (al día de la aplicación)`, `Revisa si siguen o salen. Las que el día de la aplicación estén a ${LC.dryAuto} días o menos del secado salen solas del programa.`, L.dry, sigueSale)
        + box("noLac", "🚫 Ya no están en ordeño", "Están en el programa pero ya no están lactando (secas u horras).", L.noLac, r=>b("sale", r.id, "Sacar", "--s4"), "Sacar todas")
