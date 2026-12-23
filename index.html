@@ -512,6 +512,7 @@ details.lac td{padding:6px 8px}
           <button class="btn" id="mkOpen" style="margin-top:12px">Abrir planilla</button>
         </div>
         <div id="mkDrafts"></div>
+        <div id="mkTests"></div>
       </div>
       <div id="mkSheet" class="hidden"></div>
     </section>
@@ -4319,7 +4320,7 @@ const RG_DEL_MSG = { cow_events:"¿Borrar este registro de la vaca?", daily_milk
 // planilla de un pesaje: cada vaca con mañana, tarde, total y nota
 async function rgMkSheet(herd, pen, date, who){
   let q = sb.from("cow_milk").select("cow_id,am_kg,pm_kg,total_kg,note").eq("herd", herd).eq("test_date", date).limit(2000);
-  q = pen ? q.eq("pen", pen) : q.eq("entered_by", who);
+  q = pen ? q.eq("pen", pen) : who ? q.eq("entered_by", who) : q.is("pen", null);   // sin lote ni usuario: los pesajes viejos (solo fecha y hato)
   const { data, error } = await q;
   if (error) return `<div class="sub" style="margin-top:6px">No se pudo cargar: ${esc(error.message)}</div>`;
   const rows = (data || []).sort((a, b)=>byNum(a.cow_id, b.cow_id)), n = v => v==null ? "—" : String(+v).replace(".", ",");
@@ -12753,13 +12754,54 @@ async function initMilk(){
     $("mkSes").innerHTML = seg("mkSes", [["am","Mañana"],["pm","Tarde"]], new Date().getHours() < 12 ? "am" : "pm");
     fillPens();
   }
-  renderDrafts();
+  renderDrafts(); mkTestsLoad();
   if (mkGoto){ const g = mkGoto; mkGoto = null; await mkOpenSaved(g); }
   function fillPens(){
     const f = mkFarms.find(x=>x.id===+$("mkFarm").value);
     $("mkPen").innerHTML = seg("mkPenR", f.pens.map(p=>[p,p]), jget("mkLast", {}).pen);
   }
 }
+// ── Últimas 4 planillas de cada hato, con "Ver" para abrir las vacas de ese día (Juan 23/12/2026). Lo ve quien ve la leche en la
+// hoja de vida (vacas_leche: también Admin finca); el promedio, solo quien tiene "Ver total y promedio del lote".
+const MK_HATO = { "R 1":"Recodo 1", "R 2":"Recodo 2", "R 3":"Recodo 3", "RECODO 1":"Recodo 1", "RECODO 2":"Recodo 2", "RECODO 3":"Recodo 3", JCAL:"Juncal", JUNCAL:"Juncal", PARAI:"Paraíso", PARAISO:"Paraíso" };
+const mkHato = x => MK_HATO[x.pen] || (x.pen ? `${FARM_LABEL[x.herd] || x.herd || ""} · ${x.pen}` : MK_HATO[x.herd] || FARM_LABEL[x.herd] || x.herd || "—");
+const MK_LAST = 4;
+let mkTests = [], mkTestsReq = 0;
+async function mkTestsLoad(){
+  const box = $("mkTests"), req = ++mkTestsReq;
+  if (!canSee("vacas_leche")){ box.innerHTML = ""; return; }
+  const msg = t => { box.innerHTML = `<div class="card"><b>📋 Últimas planillas de cada hato</b><div class="empty">${t}</div></div>`; };
+  if (!navigator.onLine) return msg("Para ver las planillas necesitas señal.");
+  msg("Cargando…");
+  const { data, error } = await sb.rpc("milk_test_days", { p_limit:100 });
+  if (req!==mkTestsReq) return;
+  if (error) return msg("No se pudo cargar: " + esc(error.message));
+  // solo los hatos (lotes) de las fincas del usuario: una vaca trasladada no hace aparecer el hato de la otra finca
+  const mine = new Set((mkFarms || jget("mkFarms", [])).flatMap(f=>f.pens.map(pen=>mkHato({ herd:f.herd, pen }))));
+  const by = {}; (data || []).filter(x=>mine.has(mkHato(x))).forEach(x=>{ const xs = (by[mkHato(x)] ||= []); if (xs.length < MK_LAST) xs.push(x); });   // vienen de la más nueva a la más vieja
+  mkTests = Object.keys(by).sort(byNum).flatMap(k=>by[k]);
+  if (!mkTests.length) return msg("Todavía no hay planillas.");
+  const tot = canSee("pesaje_totales");
+  box.innerHTML = `<div class="card"><b>📋 Últimas planillas de cada hato</b><div style="overflow-x:auto;margin-top:6px"><table class="ivt" style="font-size:14px">
+    <tr><th>Hato</th><th>Fecha</th><th style="text-align:right">Vacas</th>${tot ? `<th style="text-align:right">Prom.</th>` : ""}<th></th></tr>
+    ${mkTests.map((x, i)=>`<tr${i && mkHato(x)!==mkHato(mkTests[i - 1]) ? ` style="border-top:2px solid var(--muted)"` : ""}><td>${i && mkHato(x)===mkHato(mkTests[i - 1]) ? "" : `<b>${esc(mkHato(x))}</b>`}</td><td style="white-space:nowrap">${fmt(x.test_date)}${x.am && !x.pm ? `<div class="sub">solo mañana</div>` : x.pm && !x.am ? `<div class="sub">solo tarde</div>` : ""}</td>
+      <td style="text-align:right">${x.cows}</td>${tot ? `<td style="text-align:right">${+x.weighed ? (Math.round(x.total / x.weighed * 10) / 10).toLocaleString("es-CO") : "—"}</td>` : ""}
+      <td style="text-align:right"><button type="button" class="btn ghost" data-mktest="${i}" style="width:auto;padding:6px 12px">Ver</button></td></tr>`).join("")}</table></div></div>`;
+}
+async function mkTestOpen(x){
+  if (!navigator.onLine) return toast("Para ver el pesaje necesitas señal");
+  const bg = document.createElement("div"); bg.className = "sheet-bg"; document.body.appendChild(bg);
+  bg.innerHTML = `<div class="sheet" style="max-width:560px"><h3>🥛 ${esc(mkHato(x))} · ${fmt(x.test_date)}</h3><div data-body><div class="empty">Cargando…</div></div>
+    <div class="btns"><button type="button" class="btn ghost" data-close>Cerrar</button></div></div>`;
+  bg.addEventListener("click", e=>{ const c = e.target.closest("[data-cow]");
+    if (c){ bg.remove(); return openCow(c.dataset.cow); }
+    if (e.target===bg || e.target.closest("[data-close]")) bg.remove(); });
+  bg.querySelector("[data-body]").innerHTML = await rgMkSheet(x.herd, x.pen, x.test_date);
+}
+$("mkTests").addEventListener("click", e=>{
+  const b = e.target.closest("[data-mktest]");
+  if (b) return mkTestOpen(mkTests[+b.dataset.mktest]);
+});
 function updNet(){
   const q = jget("mkOutbox", []).length;
   $("mkNet").textContent = (navigator.onLine ? "🟢 Con señal" : "⚪ Sin señal: se guarda en el celular") + (q ? ` · ${q} planilla${q>1?"s":""} por subir` : "");
