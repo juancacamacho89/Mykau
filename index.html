@@ -128,6 +128,30 @@ svg text{fill:var(--muted);font-size:11px}
 .mk select.nt{width:auto;padding:8px 4px;font-size:13px;max-width:96px}
 .mk tr.off td{opacity:.5}
 .mkalt{margin-left:4px;border:1px solid var(--s2);background:#e3b32233;color:var(--ink);border-radius:8px;padding:6px 6px;font-weight:800;font-size:13px;cursor:pointer}
+/* últimas planillas por hato y planilla abierta */
+.mkh{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:12px}
+.mkh>h4{margin:0;padding:9px 12px;font-size:15px;background:var(--soft);color:var(--accent)}
+.mkh button{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:9px 12px;border:0;border-top:1px solid var(--line);background:none;color:var(--ink);text-align:left;font:inherit;cursor:pointer}
+.mkh button:active{background:var(--soft)}
+.mkh .d{flex:1;min-width:0}
+.mkh .d b{display:block;font-size:15px}
+.mkh .d span,.mkh .v span{display:block;color:var(--muted);font-size:12px;margin-top:1px}
+.mkh .v{text-align:right;white-space:nowrap}
+.mkh .v b{font-size:15px}
+.mkh .v .w,.mkh .d .w{color:var(--s4);font-weight:600}
+.mkh .go{color:var(--accent);font-weight:700;font-size:14px;white-space:nowrap}
+.mkw{border:1px solid var(--s4);border-radius:12px;padding:10px 12px;margin-top:8px;font-size:14px}
+.mkw summary{cursor:pointer;color:var(--s4);font-weight:700}
+.mkw p{margin:8px 0 0;line-height:1.9}
+.mkp{max-height:52vh;overflow:auto;margin-top:10px;border:1px solid var(--line);border-radius:12px;-webkit-overflow-scrolling:touch}
+.mkp table{font-size:15px;border-collapse:separate;border-spacing:0}
+.mkp th,.mkp td{padding:10px 12px;text-align:right;vertical-align:middle}
+.mkp th:first-child,.mkp td:first-child{text-align:left}
+.mkp th{position:sticky;top:0;background:var(--soft);z-index:1}
+.mkp tr:last-child td{border-bottom:0}
+.mkp td.t{font-weight:800;font-size:16px}
+.mkp td.no{color:var(--s4);font-size:12px;font-weight:600}
+.mkp .sub{font-weight:400}
 .dm h4{margin:14px 0 2px;font-size:14px;color:var(--accent)}
 .dm input.dmpend,.dm select.dmpend{border-color:var(--s2);border-style:dashed}
 .dm .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
@@ -4334,15 +4358,19 @@ async function rgMkSheet(herd, pen, date, who, pair){
   const rows = (data || []).sort((a, b)=>byNum(a.cow_id, b.cow_id)), n = v => v==null ? "—" : String(+v).replace(".", ",");
   const miss = rows.some(x=>x.total_kg!=null) ? rows.filter(x=>x.total_kg==null && !MK_SKIP.test(x.note || "")) : [];
   const sum = k => rows.reduce((a, r)=>a + (+r[k] || 0), 0), cnt = k => rows.filter(r=>r[k]!=null).length;
-  return (pd && pen ? `<div class="sub" style="margin-top:6px">Tarde del ${fmt(pd)} + mañana del ${fmt(date)}</div>` : "")
-    + (miss.length ? `<div class="sub" style="margin-top:6px;color:var(--s4)">⚠ <b>${miss.length} sin pesar completa${miss.length===1 ? "" : "s"}</b>: ${miss.map(x=>`${esc(x.cow_id)} (${x.am_kg==null && x.pm_kg==null ? "falta mañana y tarde" : x.am_kg==null ? "falta mañana" : "falta tarde"})`).join(", ")}</div>` : "")
-    + `<div style="max-height:420px;overflow:auto;margin-top:6px;border:1px solid var(--line);border-radius:10px">
-    <table style="font-size:13px;width:100%"><tr><th>Vaca</th><th style="text-align:right">Mañana</th><th style="text-align:right">Tarde</th><th style="text-align:right">Total</th><th>Nota</th></tr>
-    ${rows.map(r=>`<tr><td><button class="lnk" data-cow="${esc(r.cow_id)}">${esc(r.cow_id)}</button></td><td style="text-align:right">${n(r.am_kg)}</td><td style="text-align:right">${n(r.pm_kg)}</td>
-      <td style="text-align:right;font-weight:700">${n(r.total_kg)}</td><td class="sub">${esc(r.note || "")}</td></tr>`).join("")}
-    ${canSee("pesaje_totales") && rows.length ? `<tr style="font-weight:800"><td>${rows.length} vacas</td><td style="text-align:right">${n(Math.round(sum("am_kg")*10)/10)}</td>
-      <td style="text-align:right">${n(Math.round(sum("pm_kg")*10)/10)}</td><td style="text-align:right">${n(Math.round(sum("total_kg")*10)/10)}</td>
-      <td class="sub">prom. ${cnt("total_kg") ? n(Math.round(sum("total_kg")/cnt("total_kg")*10)/10) : "—"}</td></tr>` : ""}</table></div>`;
+  const r1 = v => n(Math.round(v * 10) / 10), full = cnt("total_kg"), lack = (r, k) => full && r.total_kg==null && r[k]==null && !MK_SKIP.test(r.note || "");
+  const grp = (t, f) => { const xs = miss.filter(f); return xs.length ? `<p><b>${t}</b> (${xs.length}): ${xs.map(x=>`<button class="lnk" data-cow="${esc(x.cow_id)}">${esc(x.cow_id)}</button>`).join(", ")}</p>` : ""; };
+  if (!rows.length) return `<div class="empty">No hay vacas en esta planilla</div>`;
+  return (pd && pen ? `<div class="sub" style="margin-top:6px">🌇 Tarde del ${fmt(pd).slice(0, 5)} + 🌅 mañana del ${fmt(date).slice(0, 5)}</div>` : "")
+    + `<div class="rpk" style="margin-top:8px"><div><b>${rows.length}</b><span>vacas en la planilla</span></div>${canSee("pesaje_totales") && full
+        ? `<div><b>${r1(sum("total_kg") / full)} kg</b><span>promedio por vaca</span></div><div><b>${Math.round(sum("total_kg")).toLocaleString("es-CO")} kg</b><span>total del lote</span></div>
+          <div><b>${Math.round(sum("am_kg")).toLocaleString("es-CO")} / ${Math.round(sum("pm_kg")).toLocaleString("es-CO")}</b><span>kg mañana / tarde</span></div>`
+        : `<div><b>${full}</b><span>con mañana y tarde</span></div>`}</div>`
+    + (miss.length ? `<details class="mkw"><summary>⚠ ${miss.length} vaca${miss.length===1 ? "" : "s"} sin pesar completa${miss.length===1 ? "" : "s"}</summary>
+        ${grp("Falta la mañana", x=>x.am_kg==null && x.pm_kg!=null)}${grp("Falta la tarde", x=>x.pm_kg==null && x.am_kg!=null)}${grp("Faltan las dos", x=>x.am_kg==null && x.pm_kg==null)}</details>` : "")
+    + `<div class="mkp"><table><tr><th>Vaca</th><th>Mañana</th><th>Tarde</th><th>Total</th></tr>
+    ${rows.map(r=>`<tr><td><button class="lnk" data-cow="${esc(r.cow_id)}"><b>${esc(r.cow_id)}</b></button>${r.note ? `<div class="sub">${esc(r.note)}</div>` : ""}</td>
+      ${["am_kg", "pm_kg"].map(k=>lack(r, k) ? `<td class="no">falta</td>` : `<td>${n(r[k])}</td>`).join("")}<td class="t">${n(r.total_kg)}</td></tr>`).join("")}</table></div>`;
 }
 // Registros → Pastos: ver el detalle completo de una labor (cada potrero con su insumo), un movimiento de lote o una lluvia
 // riego: horas y mm de una labor (en la hoja de vida del potrero)
@@ -12814,11 +12842,14 @@ async function mkTestsLoad(){
   mkTests = Object.keys(by).sort(byNum).flatMap(k=>join(by[k]).slice(0, MK_LAST));
   if (!mkTests.length) return msg("Todavía no hay planillas.");
   const tot = canSee("pesaje_totales");
-  box.innerHTML = `<div class="card"><b>📋 Últimas planillas de cada hato</b><div style="overflow-x:auto;margin-top:6px"><table class="ivt" style="font-size:14px">
-    <tr><th>Hato</th><th>Fecha</th><th style="text-align:right">Vacas</th>${tot ? `<th style="text-align:right">Prom.</th>` : ""}<th></th></tr>
-    ${mkTests.map((x, i)=>`<tr${i && mkHato(x)!==mkHato(mkTests[i - 1]) ? ` style="border-top:2px solid var(--muted)"` : ""}><td>${i && mkHato(x)===mkHato(mkTests[i - 1]) ? "" : `<b>${esc(mkHato(x))}</b>`}</td><td style="white-space:nowrap">${fmt(x.test_date)}${x.pair ? `<div class="sub">con la tarde del ${fmt(x.pair).slice(0, 5)}</div>` : x.am && !x.pm ? `<div class="sub">solo mañana</div>` : x.pm && !x.am ? `<div class="sub">solo tarde</div>` : ""}</td>
-      <td style="text-align:right">${x.cows}${+x.weighed && x.weighed < x.cows ? `<div class="sub" style="color:var(--s4)">⚠ ${x.cows - x.weighed} sin total</div>` : ""}</td>${tot ? `<td style="text-align:right">${+x.weighed ? (Math.round(x.total / x.weighed * 10) / 10).toLocaleString("es-CO") : "—"}</td>` : ""}
-      <td style="text-align:right"><button type="button" class="btn ghost" data-mktest="${i}" style="width:auto;padding:6px 12px">Ver</button></td></tr>`).join("")}</table></div></div>`;
+  const day = d => new Date(d + "T12:00:00").toLocaleDateString("es-CO", { weekday:"short", day:"numeric", month:"short" }).replace(/[.,]/g, "").replace(/ de /g, " ").replace(/^./, c=>c.toUpperCase());
+  const row = (x, i) => { const av = tot && +x.weighed ? (Math.round(x.total / x.weighed * 10) / 10).toLocaleString("es-CO") : "", no = +x.weighed ? x.cows - x.weighed : 0;
+    const how = x.pair ? `Tarde del ${day(x.pair).toLowerCase()} + esta mañana` : x.am && !x.pm ? `<span class="w">Falta la tarde</span>` : x.pm && !x.am ? `<span class="w">Falta la mañana</span>` : "Mañana y tarde";
+    return `<button type="button" data-mktest="${i}"><span class="d"><b>${day(x.test_date)}</b><span>${how}</span></span>
+      <span class="v"><b>${av ? av + " kg" : x.cows + " vacas"}</b>${av ? `<span>${x.cows} vacas</span>` : ""}${no ? `<span class="w">⚠ ${no} sin total</span>` : ""}</span><span class="go">Ver ›</span></button>`; };
+  const hs = [...new Set(mkTests.map(mkHato))];
+  box.innerHTML = `<div class="card"><b>📋 Últimas planillas</b><div class="sub">Toca una para ver las vacas de ese pesaje.${tot ? " Los kg son el promedio por vaca." : ""}</div>
+    ${hs.map(h=>`<div class="mkh"><h4>${esc(h)}</h4>${mkTests.map((x, i)=>mkHato(x)===h ? row(x, i) : "").join("")}</div>`).join("")}</div>`;
 }
 async function mkTestOpen(x){
   if (!navigator.onLine) return toast("Para ver el pesaje necesitas señal");
