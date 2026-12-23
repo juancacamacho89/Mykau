@@ -143,7 +143,9 @@ svg text{fill:var(--muted);font-size:11px}
 .mkw{border:1px solid var(--s4);border-radius:12px;padding:10px 12px;margin-top:8px;font-size:14px}
 .mkw summary{cursor:pointer;color:var(--s4);font-weight:700}
 .mkw p{margin:8px 0 0;line-height:1.9}
-.mkp{max-height:52vh;overflow:auto;margin-top:10px;border:1px solid var(--line);border-radius:12px;-webkit-overflow-scrolling:touch}
+.mko{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:10px;font-size:14px}
+.mko p{margin:6px 0 0;line-height:1.9}
+.mkp{max-height:46vh;overflow:auto;margin-top:10px;border:1px solid var(--line);border-radius:12px;-webkit-overflow-scrolling:touch}
 .mkp table{font-size:15px;border-collapse:separate;border-spacing:0}
 .mkp th,.mkp td{padding:10px 12px;text-align:right;vertical-align:middle}
 .mkp th:first-child,.mkp td:first-child{text-align:left}
@@ -4355,12 +4357,13 @@ async function rgMkSheet(herd, pen, date, who, pair){
     const by = Object.fromEntries(data.map(x=>[x.cow_id, x]));
     (pm || []).forEach(x=>{ const m = by[x.cow_id]; if (!m) data.push({ ...x, total_kg:null }); else if (m.pm_kg==null){ m.pm_kg = x.pm_kg; m.note = m.note || x.note; } });
   }
-  const rows = (data || []).sort((a, b)=>byNum(a.cow_id, b.cow_id)), n = v => v==null ? "—" : String(+v).replace(".", ",");
+  const every = (data || []).sort((a, b)=>byNum(a.cow_id, b.cow_id)), isOff = x => x.total_kg==null && MK_OFF.test(x.note || "");
+  const off = every.filter(isOff), rows = every.filter(x=>!isOff(x)), n = v => v==null ? "—" : String(+v).replace(".", ",");
   const miss = rows.some(x=>x.total_kg!=null) ? rows.filter(x=>x.total_kg==null && !MK_SKIP.test(x.note || "")) : [];
   const sum = k => rows.reduce((a, r)=>a + (+r[k] || 0), 0), cnt = k => rows.filter(r=>r[k]!=null).length;
   const r1 = v => n(Math.round(v * 10) / 10), full = cnt("total_kg"), lack = (r, k) => full && r.total_kg==null && r[k]==null && !MK_SKIP.test(r.note || "");
   const grp = (t, f) => { const xs = miss.filter(f); return xs.length ? `<p><b>${t}</b> (${xs.length}): ${xs.map(x=>`<button class="lnk" data-cow="${esc(x.cow_id)}">${esc(x.cow_id)}</button>`).join(", ")}</p>` : ""; };
-  if (!rows.length) return `<div class="empty">No hay vacas en esta planilla</div>`;
+  if (!every.length) return `<div class="empty">No hay vacas en esta planilla</div>`;
   return (pd && pen ? `<div class="sub" style="margin-top:6px">🌇 Tarde del ${fmt(pd).slice(0, 5)} + 🌅 mañana del ${fmt(date).slice(0, 5)}</div>` : "")
     + `<div class="rpk" style="margin-top:8px"><div><b>${rows.length}</b><span>vacas en la planilla</span></div>${canSee("pesaje_totales") && full
         ? `<div><b>${r1(sum("total_kg") / full)} kg</b><span>promedio por vaca</span></div><div><b>${Math.round(sum("total_kg")).toLocaleString("es-CO")} kg</b><span>total del lote</span></div>
@@ -4370,7 +4373,9 @@ async function rgMkSheet(herd, pen, date, who, pair){
         ${grp("Falta la mañana", x=>x.am_kg==null && x.pm_kg!=null)}${grp("Falta la tarde", x=>x.pm_kg==null && x.am_kg!=null)}${grp("Faltan las dos", x=>x.am_kg==null && x.pm_kg==null)}</details>` : "")
     + `<div class="mkp"><table><tr><th>Vaca</th><th>Mañana</th><th>Tarde</th><th>Total</th></tr>
     ${rows.map(r=>`<tr><td><button class="lnk" data-cow="${esc(r.cow_id)}"><b>${esc(r.cow_id)}</b></button>${r.note ? `<div class="sub">${esc(r.note)}</div>` : ""}</td>
-      ${["am_kg", "pm_kg"].map(k=>lack(r, k) ? `<td class="no">falta</td>` : `<td>${n(r[k])}</td>`).join("")}<td class="t">${n(r.total_kg)}</td></tr>`).join("")}</table></div>`;
+      ${["am_kg", "pm_kg"].map(k=>lack(r, k) ? `<td class="no">falta</td>` : `<td>${n(r[k])}</td>`).join("")}<td class="t">${n(r.total_kg)}</td></tr>`).join("")}</table></div>`
+    + (off.length ? `<div class="mko"><b>No se ordeñan</b> <span class="sub">(no cuentan en la planilla)</span>${["Seca", "Muerta"].map(k=>{ const xs = off.filter(x=>x.note===k);
+        return xs.length ? `<p>${k}${xs.length===1 ? "" : "s"} (${xs.length}): ${xs.map(x=>`<button class="lnk" data-cow="${esc(x.cow_id)}">${esc(x.cow_id)}</button>`).join(", ")}</p>` : ""; }).join("")}</div>` : "");
 }
 // Registros → Pastos: ver el detalle completo de una labor (cada potrero con su insumo), un movimiento de lote o una lluvia
 // riego: horas y mm de una labor (en la hoja de vida del potrero)
@@ -6756,18 +6761,19 @@ async function initRacion(){
 }
 async function rcFetch(farm){
   const since = addDays(today(), -75);
-  const [c, m, k, e, dm, dp] = await Promise.all([
+  const [c, m, k, e, dm, dp, nt] = await Promise.all([
     psAll(()=>sb.from("cows").select("id,farm_id,pen,status,lactation_num,last_calving").eq("farm_id", farm).eq("active", true).order("id")),
     psAll(()=>sb.from("cow_milk").select("cow_id,test_date,total_kg,adjusted_kg,cows!inner(farm_id)").eq("cows.farm_id", farm).gte("test_date", since).not("total_kg", "is", null).order("test_date")),
     psAll(()=>sb.from("cow_concentrate").select("cow_id,rec_date,kg_day,source,cows!inner(farm_id)").eq("cows.farm_id", farm).gte("rec_date", addDays(today(), -180)).order("rec_date")),
     npQ(()=>psAll(()=>sb.from("cow_events").select("cow_id,event_date,event_type,cows!inner(farm_id)").eq("cows.farm_id", farm).in("event_type", ["service","calving"]).gte("event_date", addDays(today(), -420)).order("event_date"))),
     sb.from("daily_milk").select("farm_id,pen,rec_date,total_l,concentrate_bags").eq("farm_id", farm).gte("rec_date", since),
     sb.from("cow_plans").select("cow_id,due_date").eq("farm_id", farm).eq("plan_type", "secado").eq("status", "pending"),   // secados programados
+    psAll(()=>sb.from("cow_milk").select("cow_id,test_date,note,cows!inner(farm_id)").eq("cows.farm_id", farm).gte("test_date", since).in("note", ["Seca", "Muerta"]).is("total_kg", null).order("test_date")),
   ]);
-  if (c.error || m.error) return { error:(c.error || m.error).message };
+  if (c.error || m.error || nt.error) return { error:(c.error || m.error || nt.error).message };
   return { farm, at:Date.now(), cows:c.data, milk:m.data.map(x=>[x.cow_id, x.test_date, +x.total_kg, x.adjusted_kg!=null ? +x.adjusted_kg : null]),
     conc:(k.data||[]).map(x=>[x.cow_id, x.rec_date, +x.kg_day, x.source]), ev:(e.data||[]).map(x=>[x.cow_id, x.event_date, x.event_type]), tank:dm.data || [],
-    dryPlans:dp.error ? [] : (dp.data || []).map(x=>[x.cow_id, x.due_date]) };
+    dryPlans:dp.error ? [] : (dp.data || []).map(x=>[x.cow_id, x.due_date]), notes:nt.data.map(x=>[x.cow_id, x.test_date, x.note]) };
 }
 // Suplementación de una finca o de las dos juntas (finca 0): una sola revisión y un solo PDF con todos los hatos
 async function rcLoad(){
@@ -6778,7 +6784,7 @@ async function rcLoad(){
   const parts = await Promise.all(ids.map(rcFetch)), bad = parts.find(x=>x.error);
   if (bad){ $("rcBody").innerHTML = `<div class="card"><div class="empty">No se pudo cargar: ${esc(bad.error)}</div></div>`; rcData = null; return; }
   const cat = k => [].concat(...parts.map(x=>x[k] || []));
-  rcData = { farm, farms:ids, at:Date.now(), cows:cat("cows"), milk:cat("milk"), conc:cat("conc"), ev:cat("ev"), tank:cat("tank"), dryPlans:cat("dryPlans") };
+  rcData = { farm, farms:ids, at:Date.now(), cows:cat("cows"), milk:cat("milk"), conc:cat("conc"), ev:cat("ev"), tank:cat("tank"), dryPlans:cat("dryPlans"), notes:cat("notes") };
   try{ jset(`rcData:${farm}`, rcData); }catch(err){}
 }
 // recién parida sin pesaje: la ración por días (o el mínimo al inicio de la lactancia); si no, la previa
@@ -6808,14 +6814,17 @@ function rcCompute(){
   const dryP = new Set((d.dryPlans || []).map(x=>x[0]));
   // último pesaje de cada lote (el que tienen al menos 3 de cada 10 vacas): la que no quedó con mañana y tarde se avisa y
   // se suplementa con el promedio de lo que venía dando (Juan 23/12/2026)
-  const lotLast = {};
+  const lotLast = {}, offN = {};
+  (d.notes || []).forEach(([id, dt, note])=>{ offN[id] = { d:dt, note }; });   // última nota Seca / Muerta de las planillas
   pens.forEach(p=>{ const cs = d.cows.filter(c=>c.pen===p && /(^|\/)Lac/.test(c.status || "")), n = {};
     cs.forEach(c=>(milk[c.id] || []).forEach(x=>{ n[x.d] = (n[x.d] || 0) + 1; }));
     lotLast[p] = Object.keys(n).filter(k=>n[k] >= cs.length * 0.3).sort().pop() || null; });
   return d.cows.filter(c=>pens.includes(c.pen) && /(^|\/)Lac/.test(c.status || "") && !dryP.has(c.id)).map(c=>{
     const C = c.last_calving, w = (milk[c.id] || []).filter(x=>!C || x.d >= C), last = w[w.length-1];   // solo esta lactancia
     const win = last ? w.filter(x=>x.d >= addDays(last.d, -30)).slice(-4) : [];
-    const LL = lotLast[c.pen], miss = !!LL && (last ? last.d < addDays(LL, -5) : !!C && C < LL);   // 5 días: vaca recién cambiada de lote, ya pesada en el otro
+    // anotada Seca o Muerta y sin pesaje completo después: 0 kg hasta que se registre o se vuelva a pesar (Juan 23/12/2026)
+    const oN = offN[c.id], off = oN && (!C || oN.d >= C) && !(last && last.d > oN.d) ? oN : null;
+    const LL = lotLast[c.pen], miss = !off && !!LL && (last ? last.d < addDays(LL, -5) : !!C && C < LL);   // 5 días: vaca recién cambiada de lote, ya pesada en el otro
     const wm = miss ? win.slice(-3) : [], mAvg = wm.length ? wm.reduce((a, x)=>a + x.l, 0)/wm.length : null;
     const litros = mAvg ?? (last ? last.l : null), prevs = (miss ? win : win.slice(0, -1)).slice(-3).map(x=>x.l);
     const prom = prevs.length ? prevs.reduce((a,b)=>a + b, 0)/prevs.length : null;
@@ -6831,12 +6840,13 @@ function rcCompute(){
     const base = rcTabla(litros, first, F);
     const r = vig
       ? { rac:cur ? rcPar(cur.kg) : 0, tipo:"", noRac:!cur, motivo: cur ? `ración del ${fmt(cur.d)}${rcOwn(cur.src) ? "" : " (Interherd)"}` : "⚠ sin ración guardada: márcala y ponle los kg" }
+      : off ? { rac:0, tipo:"SIN", motivo:`⚠ Anotada "${off.note}" en la planilla del ${fmt(off.d)}: falta registrar ${off.note==="Seca" ? "el secado" : "la muerte"}` }
       : litros==null
       ? rcNoMilk(dim, first, prev, F)
       : rcReglas(base, litros, prev, dim, dps, caida, F, first);
     if (miss && !vig) r.motivo = `⚠ No se pesó completa el ${fmt(LL)}: ${wm.length ? `promedio de sus ${wm.length} pesaje${wm.length===1 ? "" : "s"} anterior${wm.length===1 ? "" : "es"} (${litros.toFixed(1)} L)` : "sin pesajes anteriores"} · ${r.motivo}`;
     const fin = rcState.edit[c.id] ?? r.rac;
-    return { c, cur, litros, adj:last?.adj, fecha:last?.d, miss, prom, caida, dim, dps, dry, first, prev, prevFrom:prevRec, base, ...r, fin, manual: rcState.edit[c.id]!=null,
+    return { c, cur, litros, adj:last?.adj, fecha:last?.d, miss, off, prom, caida, dim, dps, dry, first, prev, prevFrom:prevRec, base, ...r, fin, manual: rcState.edit[c.id]!=null,
       cambio: prev==null || rcPar(prev)!==fin };
   });
 }
@@ -6917,6 +6927,9 @@ function renderRacion(){
       <div class="sub" style="margin-top:6px">Datos de hace ${Math.round((Date.now() - d.at)/6e4)} min · <button class="lnk" id="rcReload">actualizar</button></div></div>
     <div id="rcFeed">${rcFeedHtml}</div>
     <div class="rpk" style="margin-bottom:14px">${penCards}</div>
+    ${(()=>{ const os = all.filter(x=>x.off && (!s.pen || x.c.pen===s.pen)); return os.length ? `<div class="card" style="border-left:4px solid var(--s4)"><b>⚠ ${os.length} vaca${os.length===1 ? "" : "s"} con nota de seca o muerta</b>
+      <div class="sub">Siguen en leche en Mykau: falta registrar el secado o la muerte. Al generar la ración se les sugiere 0 kg.</div>
+      ${pens.map(p=>["Seca", "Muerta"].map(k=>{ const xs = os.filter(x=>x.c.pen===p && x.off.note===k); return xs.length ? `<div style="margin-top:4px"><b>${esc(LS_PEN_NAME[p] || p)}</b> · ${k}${xs.length===1 ? "" : "s"}: ${xs.map(x=>`<button class="lnk" data-cow="${esc(x.c.id)}">${esc(x.c.id)}</button>`).join(", ")}</div>` : ""; }).join("")).join("")}</div>` : ""; })()}
     ${(()=>{ const ms = all.filter(x=>x.miss && (!s.pen || x.c.pen===s.pen)); return ms.length ? `<div class="card" style="border-left:4px solid var(--s4)"><b>⚠ ${ms.length} vaca${ms.length===1 ? "" : "s"} sin pesar completa${ms.length===1 ? "" : "s"} en el último pesaje</b>
       <div class="sub">Les falta la mañana, la tarde o las dos. Para la suplementación se usa el promedio de lo que venían dando.</div>
       ${pens.filter(p=>ms.some(x=>x.c.pen===p)).map(p=>`<div style="margin-top:4px"><b>${esc(LS_PEN_NAME[p] || p)}</b>: ${ms.filter(x=>x.c.pen===p).map(x=>`<button class="lnk" data-cow="${esc(x.c.id)}">${esc(x.c.id)}</button>`).join(", ")}</div>`).join("")}</div>` : ""; })()}
@@ -12730,6 +12743,7 @@ document.addEventListener("click", e=>{
 // Todo se guarda primero en el celular (sirve sin señal) y se sube a Supabase cuando hay internet.
 const MK_NOTES = ["", "Seca", "Muerta", "Enferma", "Mastitis", "No ordeñada"];
 const MK_SKIP = /^(Seca|Muerta|No ordeñada)$/;     // estas no llevan kilos
+const MK_OFF = /^(Seca|Muerta)$/;     // ya no se ordeñan: no cuentan como vacas de la planilla
 const SES = { am:"Mañana", pm:"Tarde" };
 const jget = (k, d) => { try{ return JSON.parse(store.get(k)) ?? d; }catch(e){ return d; } };
 const jset = (k, v) => store.set(k, JSON.stringify(v));
@@ -12841,6 +12855,10 @@ async function mkTestsLoad(){
     else o.push(x); return o; }, []);
   mkTests = Object.keys(by).sort(byNum).flatMap(k=>join(by[k]).slice(0, MK_LAST));
   if (!mkTests.length) return msg("Todavía no hay planillas.");
+  // secas y muertas anotadas en la planilla: no cuentan como vacas ni como "sin total"
+  const { data:offs } = await sb.from("cow_milk").select("cow_id,test_date,herd,pen").in("test_date", [...new Set(mkTests.map(x=>x.test_date))]).in("note", ["Seca", "Muerta"]).is("total_kg", null).limit(1000);
+  if (req!==mkTestsReq) return;
+  mkTests = mkTests.map(x=>({ ...x, cows:x.cows - (offs || []).filter(o=>o.test_date===x.test_date && o.herd===x.herd && (o.pen ?? null)===(x.pen ?? null)).length }));
   const tot = canSee("pesaje_totales");
   const day = d => new Date(d + "T12:00:00").toLocaleDateString("es-CO", { weekday:"short", day:"numeric", month:"short" }).replace(/[.,]/g, "").replace(/ de /g, " ").replace(/^./, c=>c.toUpperCase());
   const row = (x, i) => { const av = tot && +x.weighed ? (Math.round(x.total / x.weighed * 10) / 10).toLocaleString("es-CO") : "", no = +x.weighed ? x.cows - x.weighed : 0;
@@ -12915,9 +12933,9 @@ async function mkMergeDay(d){
 async function loadLot(farm, pen, date){
   const ck = `mkLot:${farm}|${pen}`;
   if (navigator.onLine){
-    const { data:cows, error } = await sb.from("cows").select("id").eq("farm_id", farm).eq("pen", pen).eq("active", true);
+    const { data:cows, error } = await sb.from("cows").select("id,status").eq("farm_id", farm).eq("pen", pen).eq("active", true);
     if (!error){
-      const ids = (cows||[]).map(c=>c.id).sort(byNum);
+      const ids = (cows||[]).filter(c=>!/(^|\/)Horra/.test(c.status || "")).map(c=>c.id).sort(byNum);
       const since = new Date(Date.now()-60*864e5).toISOString().slice(0,10);
       const prev = {};
       for (let i=0; i<ids.length; i+=150){
